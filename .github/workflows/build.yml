@@ -57,7 +57,8 @@ jobs:
     needs: models
     # Runs even if the (optional) models job failed or was skipped.
     if: ${{ !cancelled() && needs.models.result != 'cancelled' }}
-    runs-on: macos-26-arm64
+    # macos-26 is arm64 and can sit in a long queue; the Intel macOS 26 image ships Xcode 26 too.
+    runs-on: macos-26-intel
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4

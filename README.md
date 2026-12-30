@@ -286,7 +286,7 @@ This fork lowers the deployment target to iOS 16.4 so the app installs on an iPh
 - iOS 17 APIs (`AVCaptureColorSpace.appleLog`, zero-shutter-lag / responsive capture) and iOS 18/26 APIs are guarded with `#available`.
 - Core ML models are exported with `minimum_deployment_target=ct.target.iOS16`.
 - The bundle id is `com.frequency.lumencamera` so it can be signed with a free Apple ID.
-- `.github/workflows/build.yml` is an iOS-only workflow that builds on `macos-26-arm64` and uploads the `ios16-ipa` artifact (`LumenCamera-ios16-1.0.<run>-unsigned.ipa`); `device-tests.yml` is manual-only.
+- `.github/workflows/build.yml` is an iOS-only workflow that builds on `macos-26-intel` (Intel macOS 26 image with Xcode 26) and uploads the `ios16-ipa` artifact (`LumenCamera-ios16-1.0.<run>-unsigned.ipa`); `device-tests.yml` is manual-only.
 
 To build without a Mac: push the repo, open **Actions → Build iOS 16 IPA → Run workflow**, download the `ios16-ipa` artifact, then sign and install it with Sideloadly or AltStore on Windows. A free Apple ID signature expires after 7 days.
 
