@@ -57,7 +57,7 @@ jobs:
     needs: models
     # Runs even if the (optional) models job failed or was skipped.
     if: ${{ !cancelled() && needs.models.result != 'cancelled' }}
-    runs-on: macos-26
+    runs-on: macos-26-arm64
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
