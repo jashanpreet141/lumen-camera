@@ -3,9 +3,7 @@
 name: Device tests
 
 on:
-  push:
-    branches: [main]
-    paths-ignore: ["docs/test-results/**", "README.md"]
+  # Fork: upstream pushed to main and committed test results back; run only on demand here.
   workflow_dispatch:
 
 permissions:

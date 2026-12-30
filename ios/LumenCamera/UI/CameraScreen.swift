@@ -27,7 +27,7 @@ struct CameraScreen: View {
                 if vm.permissionDenied { PermissionView() }
             }
             .onAppear { updateScreenRatio(geo.size) }
-            .onChange(of: geo.size) { _, s in updateScreenRatio(s) }
+            .onChange(of: geo.size) { s in updateScreenRatio(s) }
         }
         .ignoresSafeArea()
         .sheet(isPresented: sheetBinding([.settings, .hardware, .more])) {
@@ -49,12 +49,12 @@ struct CameraScreen: View {
         .modifier(HardwareShutter(enabled: vm.ready && vm.sheet == nil, action: { vm.shutter() }))
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
-        .onChange(of: vm.sessionEpoch) { _, _ in endTransition(after: 0.14) }
-        .onChange(of: vm.shutterTick) { _, _ in
+        .onChange(of: vm.sessionEpoch) { _ in endTransition(after: 0.14) }
+        .onChange(of: vm.shutterTick) { _ in
             blink = 0.7
             withAnimation(.easeOut(duration: 0.16)) { blink = 0 }
         }
-        .onChange(of: vm.sheet) { old, new in if old == .gallery && new == nil { vm.refreshThumbnail() } }
+        .onChange(of: vm.sheet) { new in if new == nil { vm.refreshThumbnail() } }
     }
 
     private var settingsStart: SettingsPage? {

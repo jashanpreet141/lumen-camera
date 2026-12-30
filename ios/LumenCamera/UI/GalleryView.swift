@@ -163,7 +163,7 @@ struct GalleryView: View {
         .ignoresSafeArea()
         .offset(y: dismissOffset)
         .scaleEffect(1 - min(0.15, dismissOffset / 2000))
-        .onChange(of: selection) { _, _ in Haptics.tick() }
+        .onChange(of: selection) { _ in Haptics.tick() }
     }
 
     // ---- grid ------------------------------------------------------------------------------------

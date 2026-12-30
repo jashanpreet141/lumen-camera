@@ -233,7 +233,7 @@ def export_coreml(module, examples, path, input_names, output_name):
         traced = torch.jit.trace(module.eval(), examples)
     inputs = [ct.TensorType(name=n, shape=tuple(e.shape)) for n, e in zip(input_names, examples)]
     ml = ct.convert(traced, inputs=inputs, outputs=[ct.TensorType(name=output_name)],
-                    convert_to="mlprogram", minimum_deployment_target=ct.target.iOS17,
+                    convert_to="mlprogram", minimum_deployment_target=ct.target.iOS16,
                     compute_precision=ct.precision.FLOAT16)
     ml.short_description = "Lumen Camera " + output_name
     ml.save(path)

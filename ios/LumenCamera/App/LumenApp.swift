@@ -10,7 +10,7 @@ struct LumenApp: App {
             CameraScreen(vm: vm, motion: vm.motion)
                 .preferredColorScheme(.dark)
                 .task { await vm.start() }
-                .onChange(of: phase) { _, p in
+                .onChange(of: phase) { p in
                     switch p {
                     case .active: vm.onActive()
                     case .background: vm.onBackground()

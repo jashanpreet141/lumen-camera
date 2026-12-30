@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreImage
 import CoreMedia
+import CoreMotion
 import UIKit
 
 enum CaptureMode: String, CaseIterable, Identifiable {
@@ -98,8 +99,12 @@ final class CameraService: NSObject {
     private(set) var device: AVCaptureDevice?
     private(set) var mode: CaptureMode = .photo
     private weak var previewLayer: AVCaptureVideoPreviewLayer?
-    private var rotation: AVCaptureDevice.RotationCoordinator?
-    private var rotationObs: NSKeyValueObservation?
+    // iOS 16-compatible horizon-level rotation: CoreMotion gravity replaces
+    // AVCaptureDevice.RotationCoordinator (iOS 17+).
+    private let motionManager = CMMotionManager()
+    private let angleLock = NSLock()
+    private var captureAngle: CGFloat = 90          // clockwise video rotation angle
+    private var iconRotation: Double = 0            // 0 / +-90 / 180, same rule as DeviceMotion
     private var inFlight = Set<NSObject>()
     private var liveTimer: DispatchSourceTimer?
     private var frameCounter = 0
@@ -364,8 +369,10 @@ final class CameraService: NSObject {
                 photoOutput.isPortraitEffectsMatteDeliveryEnabled = false
                 photoOutput.isDepthDataDeliveryEnabled = false
             }
-            if photoOutput.isZeroShutterLagSupported { photoOutput.isZeroShutterLagEnabled = true }
-            if photoOutput.isResponsiveCaptureSupported { photoOutput.isResponsiveCaptureEnabled = true }
+            if #available(iOS 17.0, *) {
+                if photoOutput.isZeroShutterLagSupported { photoOutput.isZeroShutterLagEnabled = true }
+                if photoOutput.isResponsiveCaptureSupported { photoOutput.isResponsiveCaptureEnabled = true }
+            }
             addAnalysisOutput(nativeFormat: false)
         }
         if #available(iOS 18.0, *) { configureCameraControl(device) }
@@ -397,7 +404,9 @@ final class CameraService: NSObject {
             switch settings.videoColor {
             case .sdr: return true
             case .hlg: return f.supportedColorSpaces.contains(.HLG_BT2020)
-            case .appleLog: return f.supportedColorSpaces.contains(.appleLog)
+            case .appleLog:
+                if #available(iOS 17.0, *), f.supportedColorSpaces.contains(.appleLog) { return true }
+                return false
             case .appleLog2:
                 if #available(iOS 26.0, *) { return f.supportedColorSpaces.contains(.appleLog2) }
                 return false
@@ -414,7 +423,12 @@ final class CameraService: NSObject {
     private func applyColorSpace(_ d: AVCaptureDevice, _ color: VideoColor) {
         let spaces = d.activeFormat.supportedColorSpaces
         switch color {
-        case .appleLog where spaces.contains(.appleLog): d.activeColorSpace = .appleLog
+        case .appleLog:
+            if #available(iOS 17.0, *), spaces.contains(.appleLog) {
+                d.activeColorSpace = .appleLog
+                return
+            }
+            if spaces.contains(.P3_D65) { d.activeColorSpace = .P3_D65 }
         case .appleLog2:
             if #available(iOS 26.0, *), spaces.contains(.appleLog2) { d.activeColorSpace = .appleLog2 }
         case .hlg where spaces.contains(.HLG_BT2020): d.activeColorSpace = .HLG_BT2020
@@ -433,25 +447,71 @@ final class CameraService: NSObject {
         return .standard
     }
 
+    /// iPhone X tops out at iOS 16, which has no AVCaptureDevice.RotationCoordinator
+    /// (iOS 17+). Derive the clockwise video rotation angle from gravity with the same
+    /// hysteresis DeviceMotion uses, so the preview, captured photos and recorded movies
+    /// stay upright while the interface itself stays portrait.
     private func setupRotation(_ d: AVCaptureDevice) {
-        rotationObs = nil
-        let rc = AVCaptureDevice.RotationCoordinator(device: d, previewLayer: previewLayer)
-        rotation = rc
-        let layer = previewLayer
-        let apply: (CGFloat) -> Void = { [weak self] angle in
-            self?.previewAngle = angle
-            DispatchQueue.main.async {
-                if let c = layer?.connection, c.isVideoRotationAngleSupported(angle) { c.videoRotationAngle = angle }
+        startRotationUpdates()
+        applyPreviewRotation(captureRotationAngle)
+    }
+
+    private func startRotationUpdates() {
+        guard motionManager.isDeviceMotionAvailable else { return }
+        if motionManager.isDeviceMotionActive { motionManager.stopDeviceMotionUpdates() }
+        motionManager.deviceMotionUpdateInterval = 1.0 / 20.0
+        motionManager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
+            guard let self, let g = motion?.gravity else { return }
+            if abs(g.z) > 0.9 { return }                  // lying flat: keep the last orientation
+            let a = atan2(g.x, -g.y) * 180 / .pi         // 0 = upright portrait
+            func wrap(_ v: Double) -> Double { v > 180 ? v - 360 : (v < -180 ? v + 360 : v) }
+            self.angleLock.lock()
+            if abs(wrap(a + self.iconRotation)) > 55 {    // hysteresis around the current orientation
+                let snapped = (a / 90).rounded() * 90
+                self.iconRotation = abs(snapped) >= 180 ? 180 : -snapped
             }
-        }
-        apply(rc.videoRotationAngleForHorizonLevelPreview)
-        rotationObs = rc.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.new]) { coord, _ in
-            apply(coord.videoRotationAngleForHorizonLevelPreview)
+            var angle = (90 + self.iconRotation).truncatingRemainder(dividingBy: 360)
+            if angle < 0 { angle += 360 }
+            let changed = abs(self.captureAngle - CGFloat(angle)) > 0.5
+            self.captureAngle = CGFloat(angle)
+            self.angleLock.unlock()
+            if changed { self.applyPreviewRotation(CGFloat(angle)) }
         }
     }
 
     /// Rotation to apply to captures so photos are upright (0 / 90 / 180 / 270).
-    var captureRotationAngle: CGFloat { rotation?.videoRotationAngleForHorizonLevelCapture ?? 90 }
+    var captureRotationAngle: CGFloat {
+        angleLock.lock(); defer { angleLock.unlock() }
+        return captureAngle
+    }
+
+    /// Clockwise rotation angle -> AVCaptureVideoOrientation (used below iOS 17).
+    private static func videoOrientation(for angle: CGFloat) -> AVCaptureVideoOrientation {
+        switch ((Int(angle.rounded()) % 360) + 360) % 360 {
+        case 0: return .landscapeRight
+        case 180: return .landscapeLeft
+        case 270: return .portraitUpsideDown
+        default: return .portrait
+        }
+    }
+
+    /// Sets a connection's orientation. iOS 17+ uses videoRotationAngle; iOS 16 uses
+    /// the older videoOrientation property.
+    private func applyRotation(_ angle: CGFloat, to connection: AVCaptureConnection) {
+        if #available(iOS 17.0, *) {
+            if connection.isVideoRotationAngleSupported(angle) { connection.videoRotationAngle = angle }
+        } else if connection.isVideoOrientationSupported {
+            connection.videoOrientation = Self.videoOrientation(for: angle)
+        }
+    }
+
+    private func applyPreviewRotation(_ angle: CGFloat) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if let c = self.previewLayer?.connection { self.applyRotation(angle, to: c) }
+            self.rotateConnection()
+        }
+    }
 
     func start() {
         queue.async {
@@ -588,7 +648,6 @@ final class CameraService: NSObject {
     private let snapLock = NSLock()
     private var snap: CGImage?
     private let snapContext = CIContext(options: [.cacheIntermediates: false])
-    private var previewAngle: CGFloat = 90
 
     /// The newest small frame from the preview stream, upright as on screen.
     var latestSnapshot: CGImage? {
@@ -602,7 +661,7 @@ final class CameraService: NSObject {
         img = img.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         let front = device?.position == .front
         let o: CGImagePropertyOrientation
-        switch Int(previewAngle) {
+        switch Int(captureRotationAngle.rounded()) {
         case 0: o = front ? .upMirrored : .up
         case 180: o = front ? .downMirrored : .down
         case 270: o = front ? .rightMirrored : .left
@@ -615,9 +674,7 @@ final class CameraService: NSObject {
 
     // ---- photo capture ------------------------------------------------------------------------
     private func rotateConnection() {
-        if let c = photoOutput.connection(with: .video), c.isVideoRotationAngleSupported(captureRotationAngle) {
-            c.videoRotationAngle = captureRotationAngle
-        }
+        if let c = photoOutput.connection(with: .video) { applyRotation(captureRotationAngle, to: c) }
     }
 
     /// Any photo request (processed, RAW+processed, ProRAW, portrait). Returns all delivered photos.
@@ -683,7 +740,7 @@ final class CameraService: NSObject {
     // ---- movie recording ------------------------------------------------------------------------
     func startRecording(to url: URL, codec: VideoCodecChoice, bitrate: Int, pcmAudio: Bool) throws {
         guard let conn = movieOutput.connection(with: .video) else { throw CameraError.captureFailed("no video connection") }
-        if conn.isVideoRotationAngleSupported(captureRotationAngle) { conn.videoRotationAngle = captureRotationAngle }
+        applyRotation(captureRotationAngle, to: conn)
         var settings: [String: Any] = [:]
         let type = AVVideoCodecType(rawValue: codec.codecRawValue)
         if movieOutput.availableVideoCodecTypes.contains(type) { settings[AVVideoCodecKey] = type }
@@ -781,13 +838,11 @@ final class CameraService: NSObject {
             var spaces = Set<String>()
             for f in fmts {
                 for c in f.supportedColorSpaces {
-                    switch c {
-                    case .sRGB: spaces.insert("sRGB")
-                    case .P3_D65: spaces.insert("P3")
-                    case .HLG_BT2020: spaces.insert("HLG BT.2020")
-                    case .appleLog: spaces.insert("Apple Log")
-                    default: spaces.insert("Apple Log 2 / other")
-                    }
+                    if c == .sRGB { spaces.insert("sRGB") }
+                    else if c == .P3_D65 { spaces.insert("P3") }
+                    else if c == .HLG_BT2020 { spaces.insert("HLG BT.2020") }
+                    else if #available(iOS 17.0, *), c == .appleLog { spaces.insert("Apple Log") }
+                    else { spaces.insert("Apple Log 2 / other") }
                 }
             }
             out.append(("  Color spaces", spaces.sorted().joined(separator: ", ")))

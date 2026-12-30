@@ -791,7 +791,7 @@ struct FocusIndicator: View {
                 .shadow(color: .black.opacity(0.35), radius: 1.5)
                 .position(x: x, y: y)
                 .onAppear { appear = false; withAnimation(Motion.bouncy) { appear = true } }
-                .onChange(of: f.epoch) { _, _ in appear = false; withAnimation(Motion.bouncy) { appear = true } }
+                .onChange(of: f.epoch) { _ in appear = false; withAnimation(Motion.bouncy) { appear = true } }
                 .accessibilityElement()
                 .accessibilityLabel(f.locked ? "AE/AF lock" : "Focus")
             }

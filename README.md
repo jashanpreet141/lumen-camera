@@ -276,7 +276,19 @@ cd ios && xcodegen            # generates LumenCamera.xcodeproj
 open LumenCamera.xcodeproj    # set your Team under Signing, run on an iPhone
 ```
 
-You need **Xcode 26** (iOS 26 SDK). The app runs on iOS 17+; features that need a newer iOS are guarded at runtime. For AI on iOS, run the export with `--coreml` and compile the models into `ios/LumenCamera/Resources/Models/` with `xcrun coremlcompiler compile <model>.mlpackage ios/LumenCamera/Resources/Models/`.
+You need **Xcode 26** (iOS 26 SDK). This fork runs on **iOS 16.4+** (iPhone X tops out at iOS 16.7.x); features that need a newer iOS are guarded at runtime. For AI on iOS, run the export with `--coreml` and compile the models into `ios/LumenCamera/Resources/Models/` with `xcrun coremlcompiler compile <model>.mlpackage ios/LumenCamera/Resources/Models/`.
+
+#### Fork: iOS 16 / iPhone X
+
+This fork lowers the deployment target to iOS 16.4 so the app installs on an iPhone X:
+
+- `AVCaptureDevice.RotationCoordinator` (iOS 17+) is replaced by a Core Motion gravity-based horizon-level angle, with the legacy `videoOrientation` path on iOS 16, so preview, photos and movies rotate the same way.
+- iOS 17 APIs (`AVCaptureColorSpace.appleLog`, zero-shutter-lag / responsive capture) and iOS 18/26 APIs are guarded with `#available`.
+- Core ML models are exported with `minimum_deployment_target=ct.target.iOS16`.
+- The bundle id is `com.frequency.lumencamera` so it can be signed with a free Apple ID.
+- `.github/workflows/build.yml` is an iOS-only workflow that builds on `macos-26` and uploads the `ios16-ipa` artifact (`LumenCamera-ios16-1.0.<run>-unsigned.ipa`); `device-tests.yml` is manual-only.
+
+To build without a Mac: push the repo, open **Actions → Build iOS 16 IPA → Run workflow**, download the `ios16-ipa` artifact, then sign and install it with Sideloadly or AltStore on Windows. A free Apple ID signature expires after 7 days.
 
 ## Contributing
 
